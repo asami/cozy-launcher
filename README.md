@@ -55,13 +55,25 @@ cozy --runtime-dev-dir /path/to/cozy sbt-bridge v1 --request /tmp/request.json
 
 `--runtime-dev-dir` bypasses Coursier runtime resolution, resolves the selected
 checkout's `Runtime / fullClasspath`, and invokes `cozy.Cozy` through java direct
-execution. Before invoking `cozy`, run the `cozyExportRuntimeClasspath` SBT task
-in the selected Cozy checkout. Run the same task in a development cozy-launcher
-checkout when `development.launcher.dev-dir` is enabled. The launcher stops with
-an error if `target/cozy.d/runtime-classpath.txt` is missing or stale; it never
-starts SBT to regenerate the file. The classpath becomes
-stale when `build.sbt`, files under `project/**`, or runtime sources under
-`src/main/**` are as new as the cache; generated build directories are ignored.
+execution. Prepare the initial classpath with the `cozyExportRuntimeClasspath`
+SBT task in the selected Cozy checkout. Use the same task for initial preparation
+of a development cozy-launcher checkout when `development.launcher.dev-dir` is
+enabled. The launcher stops with
+an error if `target/cozy.d/runtime-classpath.txt` is missing or empty; it never
+starts SBT to regenerate the file. This file is a list of classpath locations,
+not a compilation freshness receipt. The launcher does not scan build or source
+files or compare their modification times with the classpath file.
+
+After source changes, use SBT incremental compilation to update the classes at
+the same locations, then reuse the classpath without `publishLocal` or export.
+Adding or deleting class files within a referenced classes directory, or
+replacing a JAR at the same path, does not require a new classpath. Re-export
+when the required classpath entries change (for example, a dependency is added,
+removed or moved, or the classes output directory changes). A `build.sbt` edit
+alone does not establish such a change. Compilation and dependency resolution
+belong to SBT; the launcher invokes the supplied classpath and reports actual
+loading or invocation failures without inferring freshness from timestamps.
+
 The preparation task also writes `target/cozy.d/runtime-version.txt`, which
 binds an explicitly requested SNAPSHOT version to the selected checkout.
 
