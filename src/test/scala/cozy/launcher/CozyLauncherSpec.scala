@@ -1069,8 +1069,8 @@ final class CozyLauncherSpec extends AnyWordSpec with Matchers with GivenWhenThe
     _assert_equals(environmentdevinvoker.devDir, None)
     _assert_equals(environmentdevinvoker.args, Vector.empty)
 
-    Given("both explicit runtime selectors are supplied")
-    _write(paths.cwd.resolve("../explicit-runtime/build.sbt"),
+    Given("both explicit runtime selectors are supplied with a matching checkout version")
+    _write(paths.cwd.resolve("../explicit-runtime/build.sbt").normalize,
       "ThisBuild / version := \"0.3.2-SNAPSHOT\"\n")
     val explicitresolver = FakeResolver()
     val explicitinvoker = FakeInvoker()
@@ -1090,7 +1090,7 @@ final class CozyLauncherSpec extends AnyWordSpec with Matchers with GivenWhenThe
       "sbt-bridge", "v1"
     ))
 
-    Then("the explicit development directory wins over the runtime version")
+    Then("the explicit development directory supplies the requested runtime version")
     _assert_equals(explicitresolver.resolvedClasspaths, Vector.empty)
     _assert_equals(explicitinvoker.lastArgs, Vector.empty)
     _assert_equals(
@@ -1214,9 +1214,11 @@ final class CozyLauncherSpec extends AnyWordSpec with Matchers with GivenWhenThe
       project.resolve("build.sbt"),
       project.resolve("project/plugins.sbt"),
       project.resolve("src/main/scala/Main.scala"),
-      project.resolve("src/main/resources/settings.conf")
+      project.resolve("src/main/resources/settings.conf"),
+      project.resolve("src/main/target/Generated.scala")
     )
-    _write(inputs.last, "enabled = true")
+    _write(project.resolve("src/main/resources/settings.conf"), "enabled = true")
+    _write(inputs.last, "generated source")
     Vector(basetime, newtime).foreach { timestamp =>
       inputs.foreach(Files.setLastModifiedTime(_, timestamp))
       val actual = DevelopmentClasspath.classpath(project)
@@ -1252,6 +1254,28 @@ final class CozyLauncherSpec extends AnyWordSpec with Matchers with GivenWhenThe
 
     Then("the launcher uses exactly the new list even when source timestamps are newer")
     DevelopmentClasspath.classpath(project) shouldBe Vector(classes, added)
+
+    Given("a listed dependency which has been removed")
+    _write(cache, entries.mkString(java.io.File.pathSeparator))
+    Files.delete(jar)
+
+    When("the development classpath is requested")
+    val unavailable = intercept[CozyException] { DevelopmentClasspath.classpath(project) }
+
+    Then("the launcher reports the unavailable reference rather than a source timestamp")
+    unavailable.message should include("development classpath entry unavailable")
+    unavailable.message should include(jar.toString)
+
+    Given("an empty component or invalid path in the prepared classpath")
+    for (invalid <- Vector(classes.toString + java.io.File.pathSeparator, "invalid\u0000path")) {
+      _write(cache, invalid)
+
+      When("the malformed classpath is requested")
+      val error = intercept[CozyException] { DevelopmentClasspath.classpath(project) }
+
+      Then("the launcher reports a classpath format error")
+      error.message should include("development classpath contains")
+    }
   }
 
   def noRuntimeLibraryDependencies(): Unit = {

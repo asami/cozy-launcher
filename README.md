@@ -59,7 +59,7 @@ execution. Prepare the initial classpath with the `cozyExportRuntimeClasspath`
 SBT task in the selected Cozy checkout. Use the same task for initial preparation
 of a development cozy-launcher checkout when `development.launcher.dev-dir` is
 enabled. The launcher stops with
-an error if `target/cozy.d/runtime-classpath.txt` is missing or empty; it never
+an error if `target/cozy.d/runtime-classpath.txt` is missing, empty, malformed, or refers to an unavailable entry; it never
 starts SBT to regenerate the file. This file is a list of classpath locations,
 not a compilation freshness receipt. The launcher does not scan build or source
 files or compare their modification times with the classpath file.

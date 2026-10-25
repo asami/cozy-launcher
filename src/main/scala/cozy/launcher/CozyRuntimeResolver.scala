@@ -2,7 +2,7 @@ package cozy.launcher
 
 import java.io.File
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, InvalidPathException, Path}
 import scala.sys.process.*
 import scala.util.Try
 import org.goldenport.launcher.{LauncherDevInvoker => CoreLauncherDevInvoker}
@@ -12,7 +12,7 @@ import org.goldenport.launcher.{LauncherDevInvoker => CoreLauncherDevInvoker}
  *  version Jun. 27, 2026
  *  version Aug. 30, 2026
  *  version Sep. 27, 2026
- * @version Oct. 24, 2026
+ * @version Oct. 25, 2026
  * @author  ASAMI, Tomoharu
  */
 trait CozyRuntimeResolver {
@@ -208,6 +208,10 @@ private[launcher] object DevelopmentClasspath {
     val entries = _classpath_to_paths(text)
     if (entries.isEmpty)
       throw CozyException(s"Runtime / fullClasspath was empty for ${project}", 2)
+    entries.foreach { entry =>
+      if (!(Files.isRegularFile(entry) || Files.isDirectory(entry)) || !Files.isReadable(entry))
+        throw CozyException(s"development classpath entry unavailable: ${entry}. Run cozyExportRuntimeClasspath in ${project} before invoking cozy.", 2)
+    }
     entries
   }
 
@@ -215,7 +219,16 @@ private[launcher] object DevelopmentClasspath {
     classpath(project).map(_.toString).mkString(File.pathSeparator)
 
   private def _classpath_to_paths(value: String): Vector[Path] =
-    value.split(File.pathSeparator).toVector.map(_.trim).filter(_.nonEmpty).map(Path.of(_))
+    if (value.isEmpty) Vector.empty
+    else value.split(File.pathSeparator, -1).toVector.map { entry =>
+      if (entry.trim.isEmpty)
+        throw CozyException("development classpath contains an empty entry", 2)
+      try Path.of(entry.trim)
+      catch {
+        case _: InvalidPathException =>
+          throw CozyException("development classpath contains an invalid path", 2)
+      }
+    }
 }
 
 trait LauncherDevInvoker {
