@@ -11,7 +11,8 @@ import java.nio.file.attribute.FileTime
  *  version Jul. 13, 2026
  *  version Aug. 30, 2026
  *  version Sep. 27, 2026
- * @version Oct.  5, 2026
+ *  version Oct.  5, 2026
+ * @version Nov. 19, 2026
  * @author  ASAMI, Tomoharu
  */
 object CozyLauncherSpec {
@@ -24,6 +25,11 @@ object CozyLauncherSpec {
     spec.runtimeHelp()
     spec.configMerge()
     spec.configFileOptionOverridesProjectConfig()
+    spec.runtimeConfigOptionsReachInitComponent()
+    spec.prefixConfigOptionsAfterRuntimeSelectorsRemainLauncherConfiguration()
+    spec.explicitLauncherConfigAfterCommandRemainsLauncherConfiguration()
+    spec.configOptionsAfterPassthroughRemainUnchanged()
+    spec.missingRuntimeSelectorValuesRetainParserFailures()
     spec.workspaceRootConfigAppliesToNestedCwd()
     spec.configFileDirectoriesRemainAnchoredToTheirSources()
     spec.configFileLoadersAnchorDeclaredDirectories()
@@ -83,6 +89,26 @@ final class CozyLauncherSpec extends AnyWordSpec with Matchers with GivenWhenThe
         When("the launcher behavior is exercised")
         Then("the executable specification holds through scenario-specific expectations")
         configFileOptionOverridesProjectConfig()
+      }
+
+      "init component receives its configuration after leading runtime selectors" in {
+        runtimeConfigOptionsReachInitComponent()
+      }
+
+      "prefix configuration remains launcher configuration after runtime selectors" in {
+        prefixConfigOptionsAfterRuntimeSelectorsRemainLauncherConfiguration()
+      }
+
+      "explicit launcher configuration remains available after the command" in {
+        explicitLauncherConfigAfterCommandRemainsLauncherConfiguration()
+      }
+
+      "configuration options after the passthrough delimiter remain unchanged" in {
+        configOptionsAfterPassthroughRemainUnchanged()
+      }
+
+      "missing runtime selector values retain parser failures" in {
+        missingRuntimeSelectorValuesRetainParserFailures()
       }
 
       "workspace root config applies to nested cwd" in {
@@ -241,9 +267,6 @@ final class CozyLauncherSpec extends AnyWordSpec with Matchers with GivenWhenThe
 
     "development runtime operations" which {
       "development invokers use java direct" in {
-        Given("the cozy launcher scenario: development invokers use java direct")
-        When("the launcher behavior is exercised")
-        Then("the executable specification holds through scenario-specific expectations")
         developmentInvokersUseJavaDirect()
       }
 
@@ -404,6 +427,142 @@ final class CozyLauncherSpec extends AnyWordSpec with Matchers with GivenWhenThe
     }
     _assert_equals(code, 0)
     _assert_equals(output.trim, "0.2.20-SNAPSHOT")
+  }
+
+  def runtimeConfigOptionsReachInitComponent(): Unit = _with_temp_paths { paths =>
+    Given("an init configuration path owned by the runtime and a local runtime catalog")
+    val runtimeconfig = paths.cwd.resolve("missing init configuration.yaml").toString
+    val catalogfile = paths.cwd.resolve("runtime-catalog.yaml")
+    _write(catalogfile, _catalog_text)
+    _write(paths.cozyHome.resolve("launcher.yaml"), s"runtime:\n  catalog:\n    url: $catalogfile\n")
+    val prefixes = Vector(
+      Vector.empty[String],
+      Vector("--runtime", "0.2.20"),
+      Vector("--runtime=0.2.20"),
+      Vector("--runtime-dev-dir", "../cozy"),
+      Vector("--runtime-dev-dir=../cozy"),
+      Vector("--cozy-for-cncf", "0.5.2"),
+      Vector("--cozy-for-cncf=0.5.2")
+    )
+    val options = Vector(Vector("--config", runtimeconfig), Vector(s"--config=$runtimeconfig"))
+    for (prefix <- prefixes; option <- options) {
+      val resolver = FakeResolver()
+      val invoker = FakeInvoker()
+      val devinvoker = FakeRuntimeDevInvoker()
+      val launcher = new CozyLauncher(paths, resolver, invoker, FakeLauncherDevInvoker(), devinvoker, Map.empty)
+      val runtimeargs = Vector("init", "component", "--save", paths.cwd.toString) ++ option ++ Vector("--readme", "--tests")
+
+      When(s"init component is invoked with ${prefix.mkString(" ")} and ${option.head}")
+      val code = launcher.run(prefix ++ runtimeargs)
+
+      Then("the selected runtime receives every init argument unchanged without loading its configuration")
+      code shouldBe 0
+      if (prefix.headOption.exists(_.startsWith("--runtime-dev-dir"))) {
+        devinvoker.devDir shouldBe Some(paths.cwd.resolve("../cozy").normalize.toAbsolutePath.normalize)
+        devinvoker.args shouldBe runtimeargs
+        resolver.resolvedClasspaths shouldBe Vector.empty
+        invoker.lastArgs shouldBe Vector.empty
+      } else {
+        invoker.lastArgs shouldBe runtimeargs
+        resolver.resolvedClasspaths shouldBe Vector(if (prefix.isEmpty) "recommended" else "0.2.20")
+        devinvoker.devDir shouldBe None
+      }
+    }
+  }
+
+  def prefixConfigOptionsAfterRuntimeSelectorsRemainLauncherConfiguration(): Unit = _with_temp_paths { paths =>
+    Given("a launcher configuration overriding the project and supplying a local runtime catalog")
+    _write(paths.cwd.resolve(".cozy/launcher.yaml"), "runtime:\n  version: 0.2.19\n")
+    val catalogfile = paths.cwd.resolve("runtime-catalog.yaml")
+    _write(catalogfile, _catalog_text)
+    val launcherconfig = paths.cwd.resolve("etc/launcher.yaml").toString
+    _write(Path.of(launcherconfig), s"runtime:\n  version: 0.2.20\n  catalog:\n    url: $catalogfile\n")
+    val prefixes = Vector(
+      Vector.empty[String],
+      Vector("--runtime", "0.3.1"),
+      Vector("--runtime-dev-dir", "../cozy"),
+      Vector("--cozy-for-cncf", "0.5.2")
+    )
+    val options = Vector(Vector("--config", launcherconfig), Vector(s"--config=$launcherconfig"))
+    for (prefix <- prefixes; option <- options) {
+      val resolver = FakeResolver()
+      val invoker = FakeInvoker()
+      val devinvoker = FakeRuntimeDevInvoker()
+      val launcher = new CozyLauncher(paths, resolver, invoker, FakeLauncherDevInvoker(), devinvoker, Map.empty)
+      val runtimeargs = Vector("init", "component")
+
+      When(s"${option.head} follows the leading selector ${prefix.mkString(" ")} before init")
+      val code = launcher.run(prefix ++ option ++ runtimeargs)
+
+      Then("the launcher consumes its configuration while preserving the selected runtime")
+      code shouldBe 0
+      if (prefix.headOption.contains("--runtime-dev-dir")) {
+        devinvoker.args shouldBe runtimeargs
+        devinvoker.devDir shouldBe Some(paths.cwd.resolve("../cozy").normalize.toAbsolutePath.normalize)
+        invoker.lastArgs shouldBe Vector.empty
+        resolver.resolvedClasspaths shouldBe Vector.empty
+      } else {
+        invoker.lastArgs shouldBe runtimeargs
+        resolver.resolvedClasspaths shouldBe Vector(if (prefix.headOption.contains("--runtime")) "0.3.1" else "0.2.20")
+        devinvoker.devDir shouldBe None
+      }
+    }
+  }
+
+  def explicitLauncherConfigAfterCommandRemainsLauncherConfiguration(): Unit = _with_temp_paths { paths =>
+    Given("separate launcher and init configuration paths")
+    val launcherconfig = paths.cwd.resolve("etc/launcher.yaml").toString
+    _write(Path.of(launcherconfig), "runtime:\n  version: 0.3.1\n")
+    val runtimeargs = Vector("init", "component", "--config", paths.cwd.resolve("missing-init.yaml").toString)
+    val options = Vector(Vector("--launcher-config", launcherconfig), Vector(s"--launcher-config=$launcherconfig"))
+    for (option <- options) {
+      val resolver = FakeResolver()
+      val invoker = FakeInvoker()
+      val launcher = new CozyLauncher(paths, resolver, invoker, environment = Map.empty)
+
+      When(s"${option.head} is supplied after the init command")
+      val code = launcher.run(runtimeargs ++ option)
+
+      Then("explicit launcher configuration selects the runtime while init configuration is forwarded")
+      code shouldBe 0
+      resolver.resolvedClasspaths shouldBe Vector("0.3.1")
+      invoker.lastArgs shouldBe runtimeargs
+    }
+  }
+
+  def configOptionsAfterPassthroughRemainUnchanged(): Unit = _with_temp_paths { paths =>
+    Given("configuration options whose paths are only meaningful to the runtime")
+    val configfile = paths.cwd.resolve("missing-config.yaml").toString
+    val options = Vector(
+      Vector("--config", configfile),
+      Vector(s"--config=$configfile"),
+      Vector("--launcher-config", configfile),
+      Vector(s"--launcher-config=$configfile")
+    )
+    for (option <- options) {
+      val invoker = FakeInvoker()
+      val launcher = new CozyLauncher(paths, FakeResolver(), invoker, environment = Map.empty)
+      val runtimeargs = Vector("--", "init", "component") ++ option
+
+      When(s"${option.head} follows the passthrough delimiter")
+      val code = launcher.run(runtimeargs)
+
+      Then("the delimiter and all following tokens reach the runtime unchanged")
+      code shouldBe 0
+      invoker.lastArgs shouldBe runtimeargs
+    }
+  }
+
+  def missingRuntimeSelectorValuesRetainParserFailures(): Unit = _with_temp_paths { paths =>
+    Given("a launcher with runtime selectors that require values")
+    val launcher = new CozyLauncher(paths, FakeResolver(), FakeInvoker(), environment = Map.empty)
+    for (selector <- Vector("--runtime", "--runtime-dev-dir", "--cozy-for-cncf")) {
+      When(s"$selector is supplied without a following value")
+      val error = intercept[CozyException] { launcher.run(Vector(selector)) }
+
+      Then("the existing runtime selector parser reports the missing value")
+      error.message shouldBe s"$selector requires a value"
+    }
   }
 
   def workspaceRootConfigAppliesToNestedCwd(): Unit = _with_temp_paths { paths =>
@@ -1165,14 +1324,34 @@ final class CozyLauncherSpec extends AnyWordSpec with Matchers with GivenWhenThe
   }
 
 
-  def developmentInvokersUseJavaDirect(): Unit = {
-    val source = Files.readString(Path.of("src/main/scala/cozy/launcher/CozyRuntimeResolver.scala"))
-    val core = Files.readString(Path.of("../goldenport-launcher-core/src/main/scala/org/goldenport/launcher/LauncherDevInvoker.scala"))
-    source.contains("runMain cozy.Cozy") shouldBe false
-    source.contains("new java.lang.ProcessBuilder(\"sbt\", \"--batch\", \"run\")") shouldBe false
-    core.contains("new java.lang.ProcessBuilder(") shouldBe true
-    core.contains("\"java\"") shouldBe true
-    source.contains("SbtRuntimeClasspathExporter") shouldBe false
+  def developmentInvokersUseJavaDirect(): Unit = _with_temp_paths { paths =>
+    Given("a development launcher with a prepared classpath containing a Java main")
+    val project = paths.cwd
+    val source = project.resolve("src/cozy/launcher/CozyLauncherMain.java")
+    val classes = project.resolve("classes")
+    _write(project.resolve("build.sbt"), "// development launcher fixture\n")
+    _write(source,
+      """package cozy.launcher;
+        |public final class CozyLauncherMain {
+        |  public static void main(String[] args) {
+        |    System.exit(37);
+        |  }
+        |}
+        |""".stripMargin)
+    Files.createDirectories(classes)
+    val compiler = javax.tools.ToolProvider.getSystemJavaCompiler
+    compiler.run(System.in, System.out, System.err, "-d", classes.toString, source.toString) shouldBe 0
+    _write(DevelopmentClasspath.classpathFile(project), classes.toString + "\n")
+
+    When("the development launcher invoker uses the prepared classpath")
+    val code = LauncherDevInvoker.System.invoke(project, Vector.empty)
+
+    Then("it runs the Java main directly and reports its exit status")
+    code shouldBe 37
+    val runtimesource = Files.readString(Path.of("src/main/scala/cozy/launcher/CozyRuntimeResolver.scala"))
+    runtimesource.contains("runMain cozy.Cozy") shouldBe false
+    runtimesource.contains("new java.lang.ProcessBuilder(\"sbt\", \"--batch\", \"run\")") shouldBe false
+    runtimesource.contains("SbtRuntimeClasspathExporter") shouldBe false
   }
 
   def developmentClasspathRequiresUsableEntries(): Unit = {

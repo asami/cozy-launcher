@@ -7,7 +7,8 @@ import java.nio.file.Files
  * @since   Jun.  9, 2026
  *  version Jun. 27, 2026
  *  version Aug. 20, 2026
- * @version Sep. 27, 2026
+ *  version Sep. 27, 2026
+ * @version Nov. 11, 2026
  * @author  ASAMI, Tomoharu
  */
 final class CozyLauncher(
@@ -276,6 +277,7 @@ final class CozyLauncher(
     val commandargs = Vector.newBuilder[String]
     var i = 0
     var passthrough = false
+    var commandstarted = false
     while (i < args.length) {
       if (passthrough) {
         commandargs += args(i)
@@ -286,18 +288,27 @@ final class CozyLauncher(
             passthrough = true
             commandargs += args(i)
             i += 1
-          case "--config" | "--launcher-config" =>
+          case x if x == "--launcher-config" || (x == "--config" && !commandstarted) =>
             if (i + 1 >= args.length)
               throw CozyException(s"${args(i)} requires a file")
             configfiles += args(i + 1)
             i += 2
-          case x if x.startsWith("--config=") =>
+          case x if x.startsWith("--config=") && !commandstarted =>
             configfiles += x.stripPrefix("--config=")
             i += 1
           case x if x.startsWith("--launcher-config=") =>
             configfiles += x.stripPrefix("--launcher-config=")
             i += 1
+          case x @ ("--runtime" | "--runtime-dev-dir" | "--cozy-for-cncf") if !commandstarted =>
+            commandargs += x
+            i += 1
+            if (i < args.length) {
+              commandargs += args(i)
+              i += 1
+            }
           case x =>
+            if (!x.startsWith("-"))
+              commandstarted = true
             commandargs += x
             i += 1
         }

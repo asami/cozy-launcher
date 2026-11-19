@@ -106,6 +106,29 @@ runtime. When both CLI selectors are supplied, `--runtime-dev-dir` wins.
 
 ## Configuration
 
+Before the command name, `--config <file>` (or `--config=<file>`) selects
+launcher configuration. It can follow leading runtime selectors such as
+`--runtime <version>` or `--runtime-dev-dir <dir>`. After the command name,
+`--config` belongs to the Cozy command and is forwarded unchanged to the runtime.
+Use `--launcher-config <file>` (or `--launcher-config=<file>`) to select
+launcher configuration explicitly at any position before `--`.
+
+For example, this invocation uses separate launcher and component-init
+configuration files:
+
+```bash
+cozy --config etc/launcher.yaml init component --config etc/cozy-init.yaml --save ./my-component
+```
+
+The equivalent explicit launcher option can also follow the command:
+
+```bash
+cozy init component --launcher-config etc/launcher.yaml --config etc/cozy-init.yaml --save ./my-component
+```
+
+The `--` delimiter and all following arguments are passed through unchanged,
+including configuration options.
+
 Launcher configuration is read from:
 
 ```text
