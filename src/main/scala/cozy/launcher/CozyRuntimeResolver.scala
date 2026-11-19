@@ -12,7 +12,7 @@ import org.goldenport.launcher.{LauncherDevInvoker => CoreLauncherDevInvoker}
  *  version Jun. 27, 2026
  *  version Aug. 30, 2026
  *  version Sep. 27, 2026
- * @version Oct.  5, 2026
+ * @version Oct. 25, 2026
  * @author  ASAMI, Tomoharu
  */
 trait CozyRuntimeResolver {

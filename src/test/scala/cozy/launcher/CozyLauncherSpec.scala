@@ -12,6 +12,7 @@ import java.nio.file.attribute.FileTime
  *  version Aug. 30, 2026
  *  version Sep. 27, 2026
  *  version Oct.  5, 2026
+ *  version Oct. 25, 2026
  * @version Nov. 19, 2026
  * @author  ASAMI, Tomoharu
  */
@@ -51,7 +52,7 @@ object CozyLauncherSpec {
     spec.executeUsesConfiguredRuntimeDevelopmentDirectory()
     spec.launcherDevDirDelegatesToDevelopmentLauncher()
     spec.developmentInvokersUseJavaDirect()
-    spec.developmentClasspathRequiresUsableEntries()
+    spec.developmentClasspathReusesPreparedLocations()
     spec.noRuntimeLibraryDependencies()
     println("CozyLauncherSpec: OK")
   }
@@ -270,11 +271,8 @@ final class CozyLauncherSpec extends AnyWordSpec with Matchers with GivenWhenThe
         developmentInvokersUseJavaDirect()
       }
 
-      "development classpath requires usable entries without timestamp gates" in {
-        Given("missing or cached development classpaths and build, project, source, and generated inputs")
-        When("the launcher evaluates missing, equal, newer relevant, and newer generated timestamps")
-        Then("unusable classpaths stop execution while source timestamps do not")
-        developmentClasspathRequiresUsableEntries()
+      "development classpath reuses prepared locations regardless of input timestamps" in {
+        developmentClasspathReusesPreparedLocations()
       }
 
     }
@@ -1354,59 +1352,91 @@ final class CozyLauncherSpec extends AnyWordSpec with Matchers with GivenWhenThe
     runtimesource.contains("SbtRuntimeClasspathExporter") shouldBe false
   }
 
-  def developmentClasspathRequiresUsableEntries(): Unit = {
+  def developmentClasspathReusesPreparedLocations(): Unit = {
     val basetime = FileTime.fromMillis(1_800_000_000_000L)
     val newtime = FileTime.fromMillis(basetime.toMillis + 1000L)
 
     Given("a development checkout without a prepared classpath")
-    val missingproject = _development_project()
-    val missingcache = DevelopmentClasspath.classpathFile(missingproject)
-
-    When("the development classpath is requested")
-    val missingerror = intercept[CozyException] {
-      DevelopmentClasspath.classpath(missingproject)
-    }
-
-    Then("the launcher stops and names the explicit preparation task")
-    missingerror.message should include("development classpath missing")
-    missingerror.message should include("cozyExportRuntimeClasspath")
-    Files.exists(missingcache) shouldBe false
-
-    Given("an empty prepared classpath file")
-    val emptyproject = _development_project()
-    _write(DevelopmentClasspath.classpathFile(emptyproject), "")
-
-    When("the development classpath is requested")
-    val emptyerror = intercept[CozyException] {
-      DevelopmentClasspath.classpath(emptyproject)
-    }
-
-    Then("the launcher treats the empty file as missing")
-    emptyerror.message should include("development classpath missing")
-
-    Given("usable classpath entries and build/source inputs with equal or newer timestamps")
     val project = _development_project()
     val cache = DevelopmentClasspath.classpathFile(project)
-    val jar = project.resolve("dependency with spaces.jar")
-    val classes = project.resolve("target/classes")
-    _write(jar, "classpath fixture")
-    Files.createDirectories(classes)
-    val entries = Vector(classes, jar)
-    _write(cache, entries.mkString(java.io.File.pathSeparator) + "\n")
-    Files.setLastModifiedTime(cache, basetime)
-    val inputs = Vector("build.sbt", "project/plugins.sbt", "src/main/scala/Main.scala", "src/main/target/Generated.scala")
-    for (input <- inputs; time <- Vector(basetime, newtime)) {
-      _write(project.resolve(input), "updated input\n")
-      Files.setLastModifiedTime(project.resolve(input), time)
+    When("the missing development classpath is resolved")
+    val missing = intercept[CozyException] {
+      DevelopmentClasspath.classpath(project)
+    }
+    Then("resolution reports the missing preparation without creating a classpath")
+    missing.message should include("development classpath missing")
+    missing.message should include("cozyExportRuntimeClasspath")
+    Files.exists(cache) shouldBe false
 
-      When(s"the classpath is requested after changing ${input}")
-      val resolved = DevelopmentClasspath.classpath(project)
-
-      Then("the existing list remains usable regardless of the input timestamp")
-      resolved shouldBe entries
+    Given("an empty or whitespace-only prepared classpath")
+    Vector("", " \n\t ").foreach { content =>
+      _write(cache, content)
+      When("the empty development classpath is resolved")
+      val empty = intercept[CozyException] {
+        DevelopmentClasspath.classpath(project)
+      }
+      Then("resolution reports the empty classpath")
+      empty.message should include(if (content.isEmpty) "development classpath missing" else "Runtime / fullClasspath was empty")
     }
 
+    Given("a prepared list of a classes directory and a dependency JAR")
+    val classes = project.resolve("target/classes")
+    Files.createDirectories(classes)
+    val jar = project.resolve("lib/dependency.jar")
+    _write(jar, "initial dependency")
+    val entries = Vector(classes, jar)
+    val text = entries.mkString(java.io.File.pathSeparator) + "\n"
+    _write(cache, text)
+    Files.setLastModifiedTime(cache, basetime)
+
+    When("build, project, source and resource inputs have equal or newer timestamps")
+    val inputs = Vector(
+      project.resolve("build.sbt"),
+      project.resolve("project/plugins.sbt"),
+      project.resolve("src/main/scala/Main.scala"),
+      project.resolve("src/main/resources/settings.conf"),
+      project.resolve("src/main/target/Generated.scala")
+    )
+    _write(project.resolve("src/main/resources/settings.conf"), "enabled = true")
+    _write(inputs.last, "generated source")
+    Vector(basetime, newtime).foreach { timestamp =>
+      inputs.foreach(Files.setLastModifiedTime(_, timestamp))
+      val actual = DevelopmentClasspath.classpath(project)
+      val actualtext = DevelopmentClasspath.classpathString(project)
+      Then("the prepared classpath locations are retained regardless of input timestamps")
+      actual shouldBe entries
+      actualtext shouldBe text.trim
+    }
+
+    When("compilation changes files within the same classes directory and a JAR is replaced in place")
+    val compiled = classes.resolve("Main.class")
+    _write(compiled, "first compiled output")
+    Then("the compiled output retains the prepared classpath locations")
+    DevelopmentClasspath.classpath(project) shouldBe entries
+
+    When("compiled output and a dependency are replaced within those locations")
+    _write(compiled, "updated compiled output")
+    _write(classes.resolve("Added.class"), "additional compiled output")
+    _write(jar, "updated dependency")
+    Files.delete(compiled)
+    Then("the replacement retains the prepared classpath locations")
+    DevelopmentClasspath.classpath(project) shouldBe entries
+
+    Then("the same locations are reused without rewriting or touching the classpath")
+    Files.readString(cache) shouldBe text
+    Files.getLastModifiedTime(cache) shouldBe basetime
+
+    When("the owner exports a changed set of classpath locations")
+    val added = project.resolve("lib/added.jar")
+    _write(added, "new dependency")
+    _write(cache, Vector(classes, added).mkString(java.io.File.pathSeparator))
+    Files.setLastModifiedTime(cache, basetime)
+
+    Then("the launcher uses exactly the new list even when source timestamps are newer")
+    DevelopmentClasspath.classpath(project) shouldBe Vector(classes, added)
+
     Given("a listed dependency which has been removed")
+    _write(cache, entries.mkString(java.io.File.pathSeparator))
     Files.delete(jar)
 
     When("the development classpath is requested")

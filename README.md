@@ -55,15 +55,25 @@ cozy --runtime-dev-dir /path/to/cozy sbt-bridge v1 --request /tmp/request.json
 
 `--runtime-dev-dir` bypasses Coursier runtime resolution, resolves the selected
 checkout's `Runtime / fullClasspath`, and invokes `cozy.Cozy` through java direct
-execution. Before invoking `cozy`, run the `cozyExportRuntimeClasspath` SBT task
-in the selected Cozy checkout. Run the same task in a development cozy-launcher
-checkout when `development.launcher.dev-dir` is enabled. The launcher stops with
-an error if `target/cozy.d/runtime-classpath.txt` is missing, empty, malformed,
-or refers to unavailable files/directories; it never starts SBT to regenerate it.
-Source and build-definition timestamps do not invalidate the list of classpath
-entries. Compile changed code during development and run the export task when
-dependencies or classpath locations change. Startup checks do not determine
-whether compiled code incorporates the latest source edits.
+execution. Prepare the initial classpath with the `cozyExportRuntimeClasspath`
+SBT task in the selected Cozy checkout. Use the same task for initial preparation
+of a development cozy-launcher checkout when `development.launcher.dev-dir` is
+enabled. The launcher stops with
+an error if `target/cozy.d/runtime-classpath.txt` is missing, empty, malformed, or refers to an unavailable entry; it never
+starts SBT to regenerate the file. This file is a list of classpath locations,
+not a compilation freshness receipt. The launcher does not scan build or source
+files or compare their modification times with the classpath file.
+
+After source changes, use SBT incremental compilation to update the classes at
+the same locations, then reuse the classpath without `publishLocal` or export.
+Adding or deleting class files within a referenced classes directory, or
+replacing a JAR at the same path, does not require a new classpath. Re-export
+when the required classpath entries change (for example, a dependency is added,
+removed or moved, or the classes output directory changes). A `build.sbt` edit
+alone does not establish such a change. Compilation and dependency resolution
+belong to SBT; the launcher invokes the supplied classpath and reports actual
+loading or invocation failures without inferring freshness from timestamps.
+
 The preparation task also writes `target/cozy.d/runtime-version.txt`, which
 binds an explicitly requested SNAPSHOT version to the selected checkout.
 
