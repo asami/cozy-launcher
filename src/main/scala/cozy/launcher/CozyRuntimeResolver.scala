@@ -3,6 +3,7 @@ package cozy.launcher
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, InvalidPathException, Path}
+import java.util.Locale
 import scala.sys.process.*
 import scala.util.Try
 import org.goldenport.launcher.{LauncherDevInvoker => CoreLauncherDevInvoker}
@@ -12,7 +13,8 @@ import org.goldenport.launcher.{LauncherDevInvoker => CoreLauncherDevInvoker}
  *  version Jun. 27, 2026
  *  version Aug. 30, 2026
  *  version Sep. 27, 2026
- * @version Oct. 25, 2026
+ *  version Oct. 25, 2026
+ * @version Nov. 19, 2026
  * @author  ASAMI, Tomoharu
  */
 trait CozyRuntimeResolver {
@@ -45,7 +47,12 @@ final class CoursierCozyRuntimeResolver(
         case None =>
           _fallback_version(version, config)
       }
-    val metadata = paths.runtimeRoot.resolve(concreteversion).resolve("classpath.txt")
+    val platform = JavaFxPlatform.resolve(
+      config.javafxPlatform,
+      sys.props.getOrElse("os.name", ""),
+      sys.props.getOrElse("os.arch", "")
+    )
+    val metadata = paths.runtimeRoot.resolve(concreteversion).resolve(s"classpath-$platform.txt")
     if (Files.isRegularFile(metadata) && !_is_mutable_runtime_version(concreteversion)) {
       _read_classpath(metadata)
     } else {
@@ -55,7 +62,8 @@ final class CoursierCozyRuntimeResolver(
       val repositories = (effectiveconfig.coursierRepositories ++ effectiveconfig.mavenRepositories).distinct.flatMap(r => Vector("-r", r))
       val module = catalogversion.map(_.moduleCoordinate).getOrElse(s"org.simplemodeling:cozy_2.12:$concreteversion")
       val command =
-        Vector(coursiercommand, "fetch", "--classpath", "--cache", paths.coursierCache.toString) ++
+        Vector(coursiercommand, "fetch", "--classpath", "--cache", paths.coursierCache.toString,
+          "--force-pom-property", s"javafx.platform=$platform") ++
           repositories ++
           Vector(module)
       val out = new StringBuilder
@@ -161,6 +169,29 @@ final class CoursierCozyRuntimeResolver(
 
   private def _first_tag(text: String, tag: String): Option[String] =
     s"<$tag>([^<]+)</$tag>".r.findFirstMatchIn(text).map(_.group(1).trim).filter(_.nonEmpty)
+}
+
+private[launcher] object JavaFxPlatform {
+  private val _supported = Set("linux", "linux-aarch64", "mac", "mac-aarch64", "win", "win-x86")
+
+  def resolve(overrideValue: Option[String], osName: String, osArch: String): String = overrideValue match {
+    case Some(value) if _supported(value) => value
+    case Some(value) =>
+      throw CozyException(s"invalid COZY_JAVAFX_PLATFORM '$value'. Supported values: ${_supported.toVector.sorted.mkString(", ")}", 2)
+    case None =>
+      val os = osName.toLowerCase(Locale.ROOT)
+      val family =
+        if (os.startsWith("mac") || os == "darwin") "mac"
+        else if (os.startsWith("windows")) "win"
+        else os
+      (family, osArch.toLowerCase(Locale.ROOT)) match {
+        case ("mac" | "linux" | "win", "amd64" | "x86_64") => family
+        case ("mac" | "linux", "aarch64" | "arm64") => s"$family-aarch64"
+        case ("win", "x86" | "i386" | "i686") => "win-x86"
+        case _ =>
+          throw CozyException(s"unsupported JavaFX host: $osName ($osArch). Set COZY_JAVAFX_PLATFORM to a supported classifier.", 2)
+      }
+  }
 }
 
 class CozyInvoker {

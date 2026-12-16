@@ -8,7 +8,8 @@ import org.goldenport.launcher.{LauncherConfigLoader => CoreLauncherConfigLoader
  * @since   Jun.  9, 2026
  *  version Jul. 13, 2026
  *  version Aug. 29, 2026
- * @version Sep. 27, 2026
+ *  version Sep. 27, 2026
+ * @version Nov. 19, 2026
  * @author  ASAMI, Tomoharu
  */
 final case class LauncherConfig(
@@ -22,7 +23,8 @@ final case class LauncherConfig(
   developmentLauncherDevDir: Option[String] = None,
   developmentRuntimeDevDir: Option[String] = None,
   mavenRepositories: Vector[String] = Vector.empty,
-  coursierRepositories: Vector[String] = Vector.empty
+  coursierRepositories: Vector[String] = Vector.empty,
+  javafxPlatform: Option[String] = None
 ) {
   def mergeHigher(higher: LauncherConfig): LauncherConfig =
     LauncherConfig(
@@ -36,7 +38,8 @@ final case class LauncherConfig(
       developmentLauncherDevDir = higher.developmentLauncherDevDir.orElse(developmentLauncherDevDir),
       developmentRuntimeDevDir = higher.developmentRuntimeDevDir.orElse(developmentRuntimeDevDir),
       mavenRepositories = _merge_list(mavenRepositories, higher.mavenRepositories),
-      coursierRepositories = _merge_list(coursierRepositories, higher.coursierRepositories)
+      coursierRepositories = _merge_list(coursierRepositories, higher.coursierRepositories),
+      javafxPlatform = higher.javafxPlatform.orElse(javafxPlatform)
     )
 
   def withCatalog(catalog: RuntimeCatalog): LauncherConfig =
@@ -215,7 +218,8 @@ object LauncherConfig {
     LauncherConfig(
       launcherDevDir = _env_first(environment, "COZY_LAUNCHER_DEV_DIR"),
       runtimeVersion = _env_first(environment, "COZY_RUNTIME_VERSION", "COZY_VERSION"),
-      runtimeDevDir = _env_first(environment, "COZY_RUNTIME_DEV_DIR")
+      runtimeDevDir = _env_first(environment, "COZY_RUNTIME_DEV_DIR"),
+      javafxPlatform = environment.get("COZY_JAVAFX_PLATFORM").map(_.trim)
     )
   }
 
